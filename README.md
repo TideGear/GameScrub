@@ -10,7 +10,26 @@ It is built on GameHub v6.x and heavily uses the work of
 [@The412Banner](https://github.com/The412Banner) as well as others. It
 also includes my own PC-accurate controller vibration fixes.
 
-> ### 6.3.2 — dual-motor working on plugin 109; update-badge sweep OFF
+> ### 6.3.2 — dual-motor working on plugin 110; update-badge sweep OFF
+>
+> **Cloud-save fix (`modified14`).** Every earlier GameScrub build shipped
+> GameHub's `SteamCloudSaveService` (and the PC-emulator unzip service) with its
+> foreground-service type missing. apktool 2.9.3's built-in Android framework
+> predates `foregroundServiceType="specialUse"` and silently rebuilds it as 0. On
+> Android 14+ the service then cannot enter the foreground, logs `exit upload could
+> not enter foreground`, and the upload that runs when a game exits is left
+> unprotected, so it can stall once you leave the app. Symptom: saves only synced
+> through the manual "Upload local save to Steam" option. The build now installs a
+> current Android framework before decoding, and CI fails if any service decodes
+> with an empty foreground type. On device the warning is gone and the exit upload
+> completes; whether every save now syncs unattended still needs more sessions. This
+> also restores BLUETOOTH_SCAN's `neverForLocation` flag, which the old workaround
+> stripped.
+>
+> **Plugin 110.** GameHub replaced plugin 109 with 110 in place (same 6.3.2, same
+> schema 8). GameScrub's compatibility check refused the stale shadow, so
+> dual-motor and the plugin-side privacy stubs were off until this build. The shadow
+> is re-cut against 110.
 >
 > GameHub **6.1.1 moved the PC/Wine engine out of the APK** into a
 > separately-downloaded plugin, which splits the vibration work in two. GameScrub
@@ -201,7 +220,7 @@ key, so a patched plugin can be re-validated by recomputing that record.
 
 **On-device layout.** Confirmed from the app's own logs under
 `/sdcard/Android/data/com.xiaoji.egggame/files/logs/` (paths verified on both
-6.1.1/plugin 101 through 6.3.2/plugin 109):
+6.1.1/plugin 101 through 6.3.2/plugin 110):
 
 ```
 files/plugins/com.xiaoji.egggame.plugin.pcengine/base.apk        the plugin (v103, ~24.1 MB)
@@ -257,7 +276,7 @@ Wine.
 
 `BhPluginShadow` therefore gates on the installed plugin's `versionCode` (read
 from the host's own identity record) matching
-`EXPECTED_PLUGIN_VERSION_CODE` (109 for the current 6.3.2 plugin). On a mismatch it
+`EXPECTED_PLUGIN_VERSION_CODE` (110 for the current 6.3.2 plugin). On a mismatch it
 returns the dexPath unchanged:
 dual-motor turns **off**, the engine keeps working. Degraded, never broken.
 

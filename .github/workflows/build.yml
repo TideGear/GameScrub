@@ -44,7 +44,7 @@ jobs:
           # 3 (6.1.2), 4 (6.2.0), 5 (6.2.1), 6 (6.3.0), 7 (6.3.1), 8 (6.3.2).
           # An older plugin is rejected outright.
           #
-          # 6.3.2 is on plugin 109 (versionName 109-8), pulled off a device and
+          # 6.3.2 is on plugin 110 (versionName 110-8; 109 before it), pulled off a device and
           # verified byte-for-byte against the host's own identity record.
           # The plugin can also move WITHIN a base: 6.3.1 shipped with 107, and
           # the host later replaced it with 108 on the same schema 7, in place,
@@ -57,7 +57,7 @@ jobs:
           # structurally identical, BhPluginShadow verifies that at load time and
           # shadows anyway. It still pays to keep this current, because a plugin
           # that DOES change them (as 103 -> 104 did) is correctly refused.
-          echo "plugin_tag=pcengine-plugin-109" >> "$GITHUB_OUTPUT"
+          echo "plugin_tag=pcengine-plugin-110" >> "$GITHUB_OUTPUT"
           echo "Base version: 6.3.2"
 
       - name: Download original GameHub APK
@@ -98,6 +98,12 @@ jobs:
           chmod +x $HOME/bin/apktool
           echo "$HOME/bin" >> $GITHUB_PATH
           java -jar $HOME/bin/apktool.jar --version
+          # Decode against a CURRENT Android framework. apktool 2.9.3's built-in
+          # one predates foregroundServiceType="specialUse" (API 34) and silently
+          # turns it into 0 on rebuild. See "Verify the manifest decoded" below.
+          SDK_JAR=$(ls $ANDROID_SDK_ROOT/platforms/android-*/android.jar | sort -V | tail -1)
+          echo "Installing framework from $SDK_JAR"
+          java -jar $HOME/bin/apktool.jar if "$SDK_JAR"
 
       - name: Decompile APK
         run: |
@@ -105,22 +111,31 @@ jobs:
           echo "Decompiling: $APK"
           java -jar $HOME/bin/apktool.jar d "$APK" -o apktool_out -f
 
-      - name: Strip newer-Android manifest attributes apktool 2.9.3 can't reassemble
+      - name: Verify the manifest decoded without losing attributes
         run: |
-          # 6.0.x's AndroidManifest uses two attributes whose namespaces aren't in
-          # the framework apktool 2.9.3 ships with. They're cosmetic (BLUETOOTH_SCAN
-          # flag + predictive-back opt-in); stripping is harmless for a vibration-mod
-          # test build.
-          python3 - <<'PYEOF'
-          import re
-          with open('apktool_out/AndroidManifest.xml', 'r', encoding='utf-8') as f:
-              content = f.read()
-          content = re.sub(r' android:usesPermissionFlags="[^"]*"', '', content)
-          content = re.sub(r' android:enableOnBackInvokedCallback="[^"]*"', '', content)
-          with open('apktool_out/AndroidManifest.xml', 'w', encoding='utf-8') as f:
-              f.write(content)
-          print("manifest stripped")
-          PYEOF
+          # This step used to STRIP two attributes (usesPermissionFlags,
+          # enableOnBackInvokedCallback) because apktool 2.9.3's built-in
+          # framework could not reassemble them. Stripping was not harmless:
+          # the same stale framework also decodes foregroundServiceType="specialUse"
+          # to "" (0), so every rebuilt APK shipped SteamCloudSaveService and
+          # PcEmulatorAutoUnzipService with NO declared foreground type. On Android
+          # 14+ their startForeground(..., specialUse) then throws, the service
+          # logs "exit upload could not enter foreground", and the post-game cloud
+          # save upload runs unprotected, so it stalls when the app is backgrounded.
+          # It also dropped BLUETOOTH_SCAN's neverForLocation flag.
+          #
+          # The fix is the framework installed above, not editing the manifest.
+          # This step is the tripwire: fail the build rather than ship it again.
+          if grep -q 'foregroundServiceType=""' apktool_out/AndroidManifest.xml; then
+            echo "::error::a service decoded with an EMPTY foregroundServiceType - the framework is stale"
+            grep -n 'foregroundServiceType=""' apktool_out/AndroidManifest.xml
+            exit 1
+          fi
+          for svc in SteamCloudSaveService PcEmulatorAutoUnzipService; do
+            grep -E "<service[^>]*(${svc})" apktool_out/AndroidManifest.xml | grep -q 'foregroundServiceType="specialUse"' \
+              || { echo "::error::${svc} lost foregroundServiceType=specialUse"; exit 1; }
+          done
+          echo "foreground-service types intact"
 
       - name: Apply BhVibration smali patches
         run: |
