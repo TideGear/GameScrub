@@ -211,6 +211,28 @@ jobs:
           # onCreate anchor is missing or non-unique.
           python3 scripts/apply_update_check_patches.py apktool_out
 
+      - name: Apply PC engine plugin update guard
+        run: |
+          # GameHub's launch path downloads whatever PC-engine plugin the server
+          # offers, even when the installed one is Ready, so the plugin moves
+          # between GameHub releases (6.3.1: 107 -> 108, 6.3.2: 109 -> 110) and
+          # each swap strands the shadow dex: dual-motor AND the plugin-side
+          # privacy stubs go off until a rebuild. This injects two calls into the
+          # host's plugin/latest check (BhPluginUpdateGuard.noteRequest / .filter)
+          # that hold back a same-schema update while the shadow is working. It
+          # never blocks a repair/first-install request, a schema change, or the
+          # version this build was cut for. See extension/BhPluginUpdateGuard.java.
+          # The block/allow rule table is exercised on a plain JVM below, since the
+          # blocking branch cannot be triggered on a device whenever the server only
+          # offers the version already installed.
+          python3 scripts/apply_plugin_update_guard_patches.py apktool_out
+          ANDROID_JAR=$(ls $ANDROID_SDK_ROOT/platforms/android-*/android.jar | sort -V | tail -1)
+          mkdir -p policy_test
+          javac -nowarn -d policy_test -cp "$ANDROID_JAR" \
+              extension/BhPluginUpdateGuard.java extension/BhPluginShadow.java \
+              scripts/test_plugin_update_policy.java
+          java -cp policy_test com.xj.winemu.vibration.PolicyTest
+
       - name: Build PC engine plugin shadow dex (dual-motor rumble + telemetry kill)
         if: steps.plugin.outputs.have_plugin == '1'
         run: |

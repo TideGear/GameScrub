@@ -154,6 +154,8 @@ public final class BhPluginShadow {
      * is irrelevant.
      */
     private static final String STATUS_FILE = "bh_plugin_shadow_status.txt";
+    /** Content = the installed plugin versionCode the shadow is working on. */
+    private static final String ACTIVE_FILE = "bh_plugin_shadow_active.txt";
 
     /**
      * Human-readable reason dual-motor rumble is off, or null if it is active.
@@ -307,6 +309,7 @@ public final class BhPluginShadow {
             // Clear any stale warning from a previous plugin/app version so the
             // settings banner disappears once dual-motor is working again.
             mirrorStatus(ctx, null);
+            markActive(ctx, installed);
             Log.i(TAG, "dual-motor ACTIVE — shadowing PC engine plugin v"
                     + installed + ": " + combined);
             return combined;
@@ -337,7 +340,48 @@ public final class BhPluginShadow {
         if (ctx == null) ctx = currentApplication();
         if (ctx != null) {
             mirrorStatus(ctx, message);
+            markActive(ctx, -1L);
             warnUser(ctx, message);
+        }
+    }
+
+    /**
+     * Positive record that the shadow is working on a specific installed plugin.
+     *
+     * The status mirror above only has a file when something is WRONG, so "no file"
+     * cannot tell "working" from "never ran". BhPluginUpdateGuard needs the
+     * positive fact: it only holds back plugin updates while there is a working
+     * shadow to protect. A plain file, for the same cross-process reason as the
+     * mirror. Pass a negative version to clear it.
+     */
+    private static void markActive(Context ctx, long installedVersion) {
+        try {
+            File f = new File(ctx.getFilesDir(), ACTIVE_FILE);
+            if (installedVersion < 0) {
+                if (f.isFile()) f.delete();
+                return;
+            }
+            try (OutputStream os = new FileOutputStream(f)) {
+                os.write(String.valueOf(installedVersion).getBytes("UTF-8"));
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "could not record the shadow-active marker", t);
+        }
+    }
+
+    /** True iff the shadow was last seen working on exactly this plugin version. */
+    public static boolean isActiveFor(Context ctx, long installedVersion) {
+        try {
+            File f = new File(ctx.getFilesDir(), ACTIVE_FILE);
+            if (!f.isFile() || f.length() == 0L || f.length() > 32L) return false;
+            byte[] buf = new byte[(int) f.length()];
+            try (InputStream in = new java.io.FileInputStream(f)) {
+                if (in.read(buf) <= 0) return false;
+            }
+            return installedVersion > 0 && installedVersion
+                    == Long.parseLong(new String(buf, "UTF-8").trim());
+        } catch (Throwable t) {
+            return false;
         }
     }
 

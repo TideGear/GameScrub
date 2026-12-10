@@ -10,7 +10,7 @@ It is built on GameHub v6.x and heavily uses the work of
 [@The412Banner](https://github.com/The412Banner) as well as others. It
 also includes my own PC-accurate controller vibration fixes.
 
-> ### 6.3.2 — dual-motor working on plugin 110; update-badge sweep OFF
+> ### 6.3.2 — dual-motor on plugin 110, plugin-update guard; update-badge sweep OFF
 >
 > **Cloud-save fix (`modified14`).** Every earlier GameScrub build shipped
 > GameHub's `SteamCloudSaveService` (and the PC-emulator unzip service) with its
@@ -30,6 +30,32 @@ also includes my own PC-accurate controller vibration fixes.
 > schema 8). GameScrub's compatibility check refused the stale shadow, so
 > dual-motor and the plugin-side privacy stubs were off until this build. The shadow
 > is re-cut against 110.
+>
+> **Plugin-update guard.** That swap will keep happening: GameHub's launch path asks
+> the server for a newer PC-engine plugin and downloads whatever comes back, even
+> when the installed one is perfectly usable. Each swap strands the shadow, which
+> costs dual-motor **and** the plugin-side privacy stubs until GameScrub is rebuilt.
+> GameScrub now holds back same-schema plugin updates while the shadow is working,
+> and shows a toast the first time it does so for a given version. It is a switch in
+> PC Vibration Settings, **"Allow PC engine plugin updates"** (off by default), for
+> when you want the update anyway. It deliberately does **not** block:
+>
+> - a repair or first-install request (the host sends the installed version blank),
+>   so a broken install's "please reinstall or update it" can still succeed;
+> - a schema change, which the new GameHub requires outright;
+> - the exact plugin version this GameScrub was cut for, so upgrading GameScrub
+>   ahead of your plugin pulls the right one instead of stranding you;
+> - anything while the shadow is not active, since there is nothing to protect.
+>
+> Every failure path allows the update, so a bug in the guard costs a rebuild, never
+> a broken launch. **How it was verified:** the repair, routine-check and
+> resumption classifications were observed in real GameHub traffic on a device
+> (including deliberately breaking the install and watching the host repair itself),
+> and the full block/allow rule table runs on a plain JVM in CI (11 cases plus a
+> 128-combination sweep proving exactly one path blocks). **What was not observed:**
+> an actual block of a real swap, because the server only offers the version already
+> installed, so that branch has only been exercised by the rule-table test and an
+> earlier build's log, not by a live swap. The first real swap will be the live test.
 >
 > GameHub **6.1.1 moved the PC/Wine engine out of the APK** into a
 > separately-downloaded plugin, which splits the vibration work in two. GameScrub

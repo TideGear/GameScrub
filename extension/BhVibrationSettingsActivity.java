@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -224,6 +225,41 @@ public class BhVibrationSettingsActivity extends Activity {
         descLp.topMargin = dp(8);
         desc.setLayoutParams(descLp);
         root.addView(desc);
+
+        // ── PC engine plugin updates ───────────────────────────────────────
+        // Global (not per-game), and applied immediately: it is a plain-file flag
+        // read by the launch path in another process, so it must not wait for
+        // Save and must not ride SharedPreferences (not cross-process coherent).
+        final CheckBox allowUpdates = new CheckBox(this);
+        allowUpdates.setText("Allow PC engine plugin updates");
+        allowUpdates.setTextColor(0xFFDDDDDD);
+        allowUpdates.setTextSize(13f);
+        allowUpdates.setChecked(BhPluginUpdateGuard.isAllowed(this));
+        LinearLayout.LayoutParams allowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        allowLp.topMargin = dp(12);
+        allowUpdates.setLayoutParams(allowLp);
+        allowUpdates.setOnCheckedChangeListener(
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(
+                    android.widget.CompoundButton b, boolean checked) {
+                BhPluginUpdateGuard.setAllowed(BhVibrationSettingsActivity.this, checked);
+            }
+        });
+        root.addView(allowUpdates);
+
+        TextView allowDesc = new TextView(this);
+        allowDesc.setText("Off (recommended): GameHub's silent plugin swaps are held "
+                + "back, so dual-motor rumble and the plugin privacy blocks keep "
+                + "working. On: updates install, but dual-motor and those blocks "
+                + "stay off until GameScrub is rebuilt for the new plugin.");
+        allowDesc.setTextColor(0xFF999999);
+        allowDesc.setTextSize(11);
+        LinearLayout.LayoutParams allowDescLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        allowDescLp.leftMargin = dp(32);
+        allowDesc.setLayoutParams(allowDescLp);
+        root.addView(allowDesc);
 
         // ── Close ──────────────────────────────────────────────────────────
         LinearLayout btnRow = new LinearLayout(this);
