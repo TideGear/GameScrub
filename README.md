@@ -211,6 +211,41 @@ What you get over stock GameHub:
   is connected. Live home/library badges refresh instantly; the game-detail
   dot is correct on the next menu open. No restart.
 
+- **Large Steam downloads to a microSD card no longer stall.** GameHub's native
+  Steam client (`libsteamkit_core.so`) sizes every game file to its final length
+  before downloading into it. That is free on internal storage, but exFAT/FAT
+  cards cannot hold sparse files, so the kernel writes the whole length in zeros
+  first. On a 100 GB game the card spends minutes at a time zero-filling 1–2 GB
+  pack files while Wi-Fi sits idle, until the CDN connections time out and the
+  download stops a few hundred MB in. Measured on a Retroid Pocket 6 (Android 13,
+  kernel 5.15) mid-download: Wi-Fi bursting at 13–26 MB/s then dropping to zero
+  for minutes, with the game folder taking 18.4 GB on the card while the app
+  reported 2.4 GB downloaded. `truncate -s 256M` on the card took 4 s and wrote
+  256 MB of zeros; on internal storage it was instant and allocated nothing.
+  GameScrub ships a 10 KB JNI library
+  ([native/bh_sd_write_fix.c](native/bh_sd_write_fix.c)) that, right after
+  GameHub loads `libsteamkit_core.so`, redirects **only that library's**
+  `ftruncate64`/`close` GOT slots. Growing a file on removable storage
+  (`/storage/<UUID>`, `/mnt/media_rw`, or an exFAT/FAT superblock) is deferred,
+  and the requested length is applied at close if the chunks have not already
+  reached it, so the final size is unchanged and each byte hits the card once.
+  Internal storage, shrinks and every other call go straight to libc. If the
+  hook cannot be installed, stock behaviour is kept. Logcat tag `BhSdWriteFix`.
+  On the device, a 256 MB file written in the downloader's pattern took 85 s
+  stock and 19 s with the fix, with a byte-identical size and data.
+  That alone was not enough. The downloader also writes some chunks out of
+  order, and on exFAT a write that lands past a file's current end still
+  zero-fills the gap inside that one `write()`. On a 14 GB pack file that is
+  more than 5 minutes of the card writing flat out with the byte counter
+  frozen, and GameHub's own Java stall watchdog (`DownloadStallFence`, 5 min
+  without progress) then cancels the download ("Steam download made no
+  progress for too long"). That watchdog is what actually stopped downloads.
+  The same library therefore also times the downloader's `write`/`writev`
+  calls on removable storage, and the watchdog is held while an SD write is in
+  flight or finished in the last 2 minutes. A download with no SD write
+  activity, or one write blocked for 45 minutes with nothing else completing,
+  is judged exactly as stock.
+
 ### PC engine plugin (6.1.1+)
 
 GameHub 6.1.1 (versionCode 123) extracted the whole
@@ -732,6 +767,8 @@ extension/
                                    capture + SAF save), interceptApply +
                                    kickImportFromDialogOpen (SAF import),
                                    captureShareName.
+  BhSdWriteFix.java                loads libbhsdwritefix.so after GameHub's
+                                   Steam lib; microSD zero-fill fix
   BhSafProxyActivity.java          translucent SAF host (CREATE_DOCUMENT /
                                    OPEN_DOCUMENT) for export/import; raw-fd
                                    IO to avoid the ContentResolver UTF-8
@@ -766,6 +803,10 @@ scripts/
   apply_menu_patches.py            per-game "PC Vibration Settings" row
                                    in all 3 menu surfaces + CVR label +
                                    resolver short-circuit + gameId capture.
+  apply_sd_write_patches.py        BhSdWriteFix.install() after
+                                   Native.load("steamkit_core") + ships
+                                   libbhsdwritefix.so (built in CI from
+                                   native/bh_sd_write_fix.c)
   apply_export_controls_patches.py VJoy export/import: SAF proxy activity +
                                    4 URL-anchored bytecode hooks + CVR
                                    labels. Reroutes cloud share to local
