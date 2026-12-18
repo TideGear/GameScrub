@@ -4,10 +4,11 @@ Install the microSD write fix for GameHub's native Steam downloader.
 
 Symptom: large Steam downloads (tens of GB) to an exFAT/FAT microSD card stall
 after a few hundred MB and stop. Cause: libsteamkit_core.so sizes every depot
-file to its final length up front (File::set_len -> ftruncate64). exFAT/FAT have
-no sparse files, so the kernel zero-fills the whole length first. The card
-writes everything twice, and during each multi-GB zero-fill the writer blocks,
-the network goes idle and the CDN connections die. Full write-up in
+file to its final length and writes its chunks in random order. exFAT/FAT have
+no sparse files, so the kernel zero-fills each gap first: the card writes
+everything twice, single writes block for minutes, and GameHub's stall
+watchdog cancels the download. The library stages each large file on internal
+storage and copies it to the card sequentially once complete. Full write-up in
 native/bh_sd_write_fix.c.
 
 What this script does

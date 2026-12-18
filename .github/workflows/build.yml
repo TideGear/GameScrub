@@ -216,15 +216,15 @@ jobs:
           set -e
           # Large Steam downloads to an exFAT/FAT microSD card stalled after a
           # few hundred MB. libsteamkit_core.so sizes each depot file to its
-          # final length up front (ftruncate64); exFAT has no sparse files, so
-          # the kernel zero-fills the whole file first, the writer blocks for
-          # minutes, the network idles and the CDN connections die. This builds
-          # a tiny JNI lib that redirects ONLY that library's ftruncate64/close
-          # GOT slots: growth on removable storage is deferred and applied at
-          # close. Internal storage is untouched. It also times that library's
-          # SD writes so GameHub's 5-minute Java stall watchdog is held while
-          # exFAT is zero-filling a gap (a single write() that can outlast it);
-          # that watchdog is what actually cancelled the downloads.
+          # final length and writes its chunks in random order; exFAT has no
+          # sparse files, so every gap is zero-filled first, single writes
+          # block for minutes and GameHub's 5-minute stall watchdog cancels the
+          # download. This builds a small JNI lib that redirects ONLY that
+          # library's file-call GOT slots: each large new file on removable
+          # storage is staged on internal storage and copied to the card in one
+          # sequential pass when the downloader fsyncs it (deferred growth as a
+          # fallback), and card writes are timed so the watchdog is held while
+          # the card is busy. Internal-storage installs are untouched.
           # See native/bh_sd_write_fix.c.
           NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           CC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"

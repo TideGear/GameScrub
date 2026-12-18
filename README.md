@@ -211,40 +211,49 @@ What you get over stock GameHub:
   is connected. Live home/library badges refresh instantly; the game-detail
   dot is correct on the next menu open. No restart.
 
-- **Large Steam downloads to a microSD card no longer stall.** GameHub's native
-  Steam client (`libsteamkit_core.so`) sizes every game file to its final length
-  before downloading into it. That is free on internal storage, but exFAT/FAT
-  cards cannot hold sparse files, so the kernel writes the whole length in zeros
-  first. On a 100 GB game the card spends minutes at a time zero-filling 1–2 GB
-  pack files while Wi-Fi sits idle, until the CDN connections time out and the
-  download stops a few hundred MB in. Measured on a Retroid Pocket 6 (Android 13,
-  kernel 5.15) mid-download: Wi-Fi bursting at 13–26 MB/s then dropping to zero
-  for minutes, with the game folder taking 18.4 GB on the card while the app
-  reported 2.4 GB downloaded. `truncate -s 256M` on the card took 4 s and wrote
-  256 MB of zeros; on internal storage it was instant and allocated nothing.
-  GameScrub ships a 10 KB JNI library
+- **Large Steam downloads to a microSD card no longer stall, and run about twice
+  as fast.** GameHub's native Steam client (`libsteamkit_core.so`) creates each
+  game file, sizes it to its final length, then writes its 1 MiB chunks in
+  effectively random order from one writer thread. exFAT/FAT cards cannot hold
+  sparse files, so the kernel zero-fills every gap before the data lands: each
+  byte reaches the card about twice, and a single `write()` can block for
+  minutes. GameHub's own Java stall watchdog (`DownloadStallFence`, 5 min
+  without byte progress) then cancels the download ("Steam download made no
+  progress for too long"), which is the "stops after a few hundred MB" symptom.
+  Traced on a Retroid Pocket 6 (Android 13, kernel 5.15) downloading EVERSPACE 2
+  (32.7 GB): the writer thread spent 80% of the run inside `write()` and 15% in
+  `fsync()`, 26.7 GB of zeros were written, and the longest single `write()`
+  blocked for 262 s.
+  GameScrub ships a small JNI library
   ([native/bh_sd_write_fix.c](native/bh_sd_write_fix.c)) that, right after
-  GameHub loads `libsteamkit_core.so`, redirects **only that library's**
-  `ftruncate64`/`close` GOT slots. Growing a file on removable storage
-  (`/storage/<UUID>`, `/mnt/media_rw`, or an exFAT/FAT superblock) is deferred,
-  and the requested length is applied at close if the chunks have not already
-  reached it, so the final size is unchanged and each byte hits the card once.
-  Internal storage, shrinks and every other call go straight to libc. If the
-  hook cannot be installed, stock behaviour is kept. Logcat tag `BhSdWriteFix`.
-  On the device, a 256 MB file written in the downloader's pattern took 85 s
-  stock and 19 s with the fix, with a byte-identical size and data.
-  That alone was not enough. The downloader also writes some chunks out of
-  order, and on exFAT a write that lands past a file's current end still
-  zero-fills the gap inside that one `write()`. On a 14 GB pack file that is
-  more than 5 minutes of the card writing flat out with the byte counter
-  frozen, and GameHub's own Java stall watchdog (`DownloadStallFence`, 5 min
-  without progress) then cancels the download ("Steam download made no
-  progress for too long"). That watchdog is what actually stopped downloads.
-  The same library therefore also times the downloader's `write`/`writev`
-  calls on removable storage, and the watchdog is held while an SD write is in
-  flight or finished in the last 2 minutes. A download with no SD write
-  activity, or one write blocked for 45 minutes with nothing else completing,
-  is judged exactly as stock.
+  GameHub loads `libsteamkit_core.so`, redirects **only that library's** own
+  file-call GOT slots (`open`/`openat`, `ftruncate64`, `fsync`, `close`,
+  `write`/`writev`, `unlink`/`unlinkat`, `stat`/`lstat`/`fstatat`):
+  - **Internal staging.** A new game file of 32 MiB or more on removable storage
+    (`/storage/<UUID>`, `/mnt/media_rw`) is written to a sparse staging file in
+    `/data/data/<pkg>/no_backup/bhsd_staging` instead, swapped under the
+    downloader's own fd, so its random writes and read-backs hit internal flash.
+    When the downloader `fsync`s the finished file, it is copied to the card in
+    one sequential pass (about 32 MB/s on the test card) and the staging file is
+    deleted. A file closed unfinished (pause, app exit) keeps its staging file
+    and is re-attached when the downloader reopens it to resume; deleting the
+    card file drops it. Staging is skipped while internal storage would keep
+    less than 6 GiB free.
+  - **Deferred growth (fallback).** Small files, or files that could not be
+    staged, have their up-front `ftruncate64` growth deferred to `close`.
+  - **Watchdog hold.** Card writes and staging copies are timed, and the stall
+    watchdog is held while one is in flight or finished in the last 2 minutes.
+    A download with no card activity, or one write blocked for 45 minutes, is
+    judged exactly as stock.
+  Internal-storage installs are untouched, and if the hooks cannot be installed
+  stock behaviour is kept. Logcat tag `BhSdWriteFix`. On the device, a 4 GiB
+  file written in the downloader's pattern took 302 s stock and 137 s staged,
+  with byte-identical data; pause/resume and cancel were checked the same way.
+  Downloading EVERSPACE 2 (30.6 GB) over Wi-Fi to the same card took 36.6 min
+  with deferral alone and 23.1 min with staging (8.4 min to internal storage:
+  the card is now the limit). All 167 files of the staged install, and of a
+  second install that was force-stopped mid-download and resumed, were
+  MD5-identical to a reference copy downloaded to internal storage.
 
 ### PC engine plugin (6.1.1+)
 
@@ -768,7 +777,7 @@ extension/
                                    kickImportFromDialogOpen (SAF import),
                                    captureShareName.
   BhSdWriteFix.java                loads libbhsdwritefix.so after GameHub's
-                                   Steam lib; microSD zero-fill fix
+                                   Steam lib; microSD staging + stall fix
   BhSafProxyActivity.java          translucent SAF host (CREATE_DOCUMENT /
                                    OPEN_DOCUMENT) for export/import; raw-fd
                                    IO to avoid the ContentResolver UTF-8

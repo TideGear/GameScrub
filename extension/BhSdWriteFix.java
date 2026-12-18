@@ -3,21 +3,24 @@ package com.xj.winemu.storage;
 import android.util.Log;
 
 /**
- * BhSdWriteFix — makes large Steam downloads to an exFAT/FAT microSD card
- * write each byte once instead of twice.
+ * BhSdWriteFix — makes large Steam downloads to an exFAT/FAT microSD card fast
+ * and stops them from being cancelled as "stalled".
  *
- * GameHub's native Steam client (libsteamkit_core.so) sizes every depot file
- * to its final length before downloading into it. exFAT/FAT cannot hold sparse
- * files, so the kernel writes the whole length in zeros first. On a 100 GB game
- * the card spends long stretches zero-filling multi-GB pack files while the
- * network sits idle, and the stalled CDN connections make the download stop.
- * See native/bh_sd_write_fix.c for the measurements and the mechanism.
+ * GameHub's native Steam client (libsteamkit_core.so) sizes every depot file to
+ * its final length and then writes its chunks in random order. exFAT/FAT cannot
+ * hold sparse files, so the kernel zero-fills each gap first: every byte
+ * reaches the card about twice, and single writes block for minutes while the
+ * byte counter stands still. See native/bh_sd_write_fix.c for the trace and
+ * the mechanism.
  *
  * {@link #install()} loads libbhsdwritefix.so, which redirects only
- * libsteamkit_core.so's own ftruncate64/close imports: a file's growth on
- * removable storage is deferred, then applied at close if the chunks did not
- * already reach it. Internal storage is untouched. Injected right after GameHub
- * loads libsteamkit_core.so, before the Steam bridge exists, by
+ * libsteamkit_core.so's own file imports. Each new large depot file is written
+ * to a staging file on internal storage, then copied to the card in one
+ * sequential pass when the downloader fsyncs it; partial files survive a pause
+ * or restart and are re-attached on resume. When internal space is short it
+ * falls back to deferring the file's growth until close. Internal-storage
+ * installs are untouched. Injected right after GameHub loads
+ * libsteamkit_core.so, before the Steam bridge exists, by
  * scripts/apply_sd_write_patches.py.
  *
  * Fail-soft: any error leaves stock behaviour (slow, but correct) in place.
@@ -61,10 +64,10 @@ public final class BhSdWriteFix {
      * Asked by GameHub's Steam stall watchdog (injected at the head of the
      * method that decides a download "made no progress for too long").
      * Returns true to skip that verdict while the SD card is still writing
-     * this download's data: on exFAT a single write that lands past a file's
-     * current end zero-fills the gap first, which can take longer than the
-     * watchdog's 5 minutes on multi-GB pack files while the byte counter stands
-     * still. A download with no SD write activity is judged exactly as stock.
+     * this download's data: copying a finished multi-GB file from staging, or
+     * (without staging) a write that makes exFAT zero-fill a gap, can take
+     * longer than the watchdog's 5 minutes while the byte counter stands still.
+     * A download with no SD write activity is judged exactly as stock.
      */
     public static boolean holdStallWatchdog() {
         if (!active) return false;
@@ -74,7 +77,7 @@ public final class BhSdWriteFix {
                 long now = android.os.SystemClock.elapsedRealtime();
                 if (now - lastHoldLogMs > 60_000L) {
                     lastHoldLogMs = now;
-                    Log.i(TAG, "stall watchdog held: SD card still writing (exFAT gap fill)");
+                    Log.i(TAG, "stall watchdog held: SD card still writing");
                 }
             }
             return busy;
@@ -83,12 +86,16 @@ public final class BhSdWriteFix {
         }
     }
 
-    /** {deferred preallocations, sizes applied at close, bytes of zero-fill avoided}. */
+    /**
+     * {deferred preallocations, sizes applied at close, bytes of zero-fill
+     * avoided, files staged, files copied to the card, bytes copied, staging
+     * files re-attached on resume}.
+     */
     public static long[] stats() {
         try {
             return nativeStats();
         } catch (Throwable t) {
-            return new long[] {0, 0, 0};
+            return new long[7];
         }
     }
 
