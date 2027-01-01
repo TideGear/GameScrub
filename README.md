@@ -211,8 +211,8 @@ What you get over stock GameHub:
   is connected. Live home/library badges refresh instantly; the game-detail
   dot is correct on the next menu open. No restart.
 
-- **Large Steam downloads to a microSD card no longer stall, and run about twice
-  as fast.** GameHub's native Steam client (`libsteamkit_core.so`) creates each
+- **Large Steam downloads to a microSD card no longer stall, and run about 1.6x
+  faster.** GameHub's native Steam client (`libsteamkit_core.so`) creates each
   game file, sizes it to its final length, then writes its 1 MiB chunks in
   effectively random order from one writer thread. exFAT/FAT cards cannot hold
   sparse files, so the kernel zero-fills every gap before the data lands: each
@@ -238,7 +238,11 @@ What you get over stock GameHub:
     deleted. A file closed unfinished (pause, app exit) keeps its staging file
     and is re-attached when the downloader reopens it to resume; deleting the
     card file drops it. Staging is skipped while internal storage would keep
-    less than 6 GiB free.
+    less than 6 GiB free. Staging needs free internal space equal to the file
+    plus 6 GiB (plus any other files being staged); when there is not enough
+    room, such as for one very large file, it falls back to the slower deferred
+    growth below. Partial files from a paused or crashed download keep their
+    staging space until the download is resumed or the game is deleted.
   - **Deferred growth (fallback).** Small files, or files that could not be
     staged, have their up-front `ftruncate64` growth deferred to `close`.
   - **Watchdog hold.** Card writes and staging copies are timed, and the stall
